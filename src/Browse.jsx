@@ -20,7 +20,7 @@ const SORT_OPTIONS = [
 ];
 
 export function Browse() {
-    const { user, profile } = useAuth();
+    const { user } = useAuth();
     const toast = useToast();
 
     const [notes, setNotes] = useState([]);
@@ -121,8 +121,6 @@ export function Browse() {
 
         return list;
     }, [notes, debouncedQuery, locationFilter, sortBy]);
-
-    const currentUserName = profile?.name || user?.user_metadata?.username || user?.email;
 
     const viewTabs = [
         { id: 'grid', label: 'Grid', icon: 'grid_view' },
@@ -246,7 +244,7 @@ export function Browse() {
             ) : viewMode === 'grid' ? (
                 <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full">
                     {filteredNotes.map(note => {
-                        const isOwner = note.uploader === currentUserName || note.uploader === user?.email;
+                        const isOwner = Boolean(user?.id && note.user_id === user.id);
                         const loc = LOCATIONS.find(l => l.id === note.location);
 
                         return (
@@ -336,7 +334,7 @@ export function Browse() {
                             </thead>
                             <tbody className="divide-y divide-surface-container text-sm">
                                 {filteredNotes.map(note => {
-                                    const isOwner = note.uploader === currentUserName || note.uploader === user?.email;
+                                    const isOwner = Boolean(user?.id && note.user_id === user.id);
                                     const loc = LOCATIONS.find(l => l.id === note.location);
 
                                     return (

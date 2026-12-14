@@ -36,12 +36,7 @@ export function Dashboard() {
             try {
                 const allFiles = await filesService.fetchFiles();
                 if (!ignore) {
-                    const email = user.email;
-                    const username = profile?.name || user.user_metadata?.username || email;
-
-                    const userFiles = allFiles.filter(file => 
-                        file.uploader === username || file.uploader === email
-                    );
+                    const userFiles = allFiles.filter(file => file.user_id === user.id);
 
                     let totalDownloads = 0;
                     let totalStorageBytes = 0;
@@ -124,7 +119,7 @@ export function Dashboard() {
         return <LoadingSpinner fullPage message="Compiling your workspace metrics..." />;
     }
 
-    const displayName = profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0] || 'Scholar';
+    const displayName = profile?.name || user?.username || user?.email?.split('@')[0] || 'Scholar';
 
     return (
         <div className="flex flex-col w-full gap-6 pb-12 animate-in fade-in duration-200">

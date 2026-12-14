@@ -104,11 +104,11 @@ export function Sidebar({ isOpen, onClose }) {
                 <div className="p-4 m-4 bg-surface-container-low rounded-2xl flex flex-col gap-3 border border-surface-container">
                     <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-primary-fixed flex items-center justify-center text-primary font-bold text-sm">
-                            {(profile?.name || user?.user_metadata?.username || user?.email || 'U')[0].toUpperCase()}
+                            {(profile?.name || user?.username || user?.email || 'U')[0].toUpperCase()}
                         </div>
                         <div className="flex flex-col min-w-0">
                             <span className="font-label-md text-xs font-semibold text-on-surface truncate">
-                                {profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0]}
+                                {profile?.name || user?.username || user?.email?.split('@')[0]}
                             </span>
                             <span className="font-label-sm text-[11px] text-outline truncate">
                                 {user?.email}

@@ -239,7 +239,7 @@ export function Auth() {
                     {/* Footer badge */}
                     <div className="mt-6 flex items-center justify-center gap-1.5 text-outline font-label-sm text-xs">
                         <span className="material-symbols-outlined text-sm text-tertiary">verified_user</span>
-                        <span>Secure Campus Authentication (Supabase)</span>
+                        <span>Secure Campus Authentication</span>
                     </div>
                 </div>
             </main>

@@ -1,43 +1,27 @@
-import { supabase } from '../supabaseClient';
+import { apiRequest } from './apiClient';
 
 export const profileService = {
     /**
-     * Get user profile by email or user id
+     * Get the logged-in user's profile
      */
-    async getProfile(email) {
-        if (!email) return null;
-        const { data, error } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('email', email)
-            .maybeSingle();
-
-        if (error) {
-            console.warn('Could not fetch profile:', error.message);
+    async getProfile() {
+        try {
+            const data = await apiRequest('/api/profile');
+            return data?.profile || null;
+        } catch (err) {
+            console.warn('Could not fetch profile:', err.message);
             return null;
         }
-        return data;
     },
 
     /**
-     * Create or update student profile
+     * Create or update the logged-in user's student profile
      */
-    async upsertProfile({ email, name, branch, year, bio }) {
-        const payload = {
-            email,
-            name: name || email.split('@')[0],
-            branch: branch || 'Computer Science & Engineering',
-            year: year || '3rd Year (Sem 3)',
-            bio: bio || 'Student at Chitkara University exploring technology.'
-        };
-
-        const { data, error } = await supabase
-            .from('profiles')
-            .upsert(payload, { onConflict: 'email' })
-            .select()
-            .single();
-
-        if (error) throw error;
-        return data;
-    }
+    async upsertProfile({ name, branch, year, bio }) {
+        const data = await apiRequest('/api/profile', {
+            method: 'PUT',
+            body: { name, branch, year, bio },
+        });
+        return data.profile;
+    },
 };

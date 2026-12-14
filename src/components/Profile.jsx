@@ -13,7 +13,7 @@ import EmptyState from './common/EmptyState';
 import LoadingSpinner from './common/LoadingSpinner';
 
 function ProfileForm({ profile, user, onSave, isSaving }) {
-    const [name, setName] = useState(() => profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0] || '');
+    const [name, setName] = useState(() => profile?.name || user?.username || user?.email?.split('@')[0] || '');
     const [branch, setBranch] = useState(() => profile?.branch || 'Computer Science & Engineering');
     const [year, setYear] = useState(() => profile?.year || '3rd Year (Sem 3)');
     const [bio, setBio] = useState(() => profile?.bio || 'Exploring web development and computer networks.');
@@ -123,9 +123,7 @@ export function Profile() {
             try {
                 const allFiles = await filesService.fetchFiles();
                 if (!ignore) {
-                    const email = user.email;
-                    const uname = profile?.name || user.user_metadata?.username || email;
-                    const filtered = allFiles.filter(f => f.uploader === uname || f.uploader === email);
+                    const filtered = allFiles.filter(f => f.user_id === user.id);
                     setMyFiles(filtered);
                 }
             } catch (err) {
@@ -171,7 +169,7 @@ export function Profile() {
         { id: 'uploads', label: 'My Uploads', icon: 'folder_shared', count: myFiles.length || undefined }
     ];
 
-    const currentName = profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0] || 'Student';
+    const currentName = profile?.name || user?.username || user?.email?.split('@')[0] || 'Student';
 
     return (
         <div className="flex flex-col w-full max-w-5xl mx-auto gap-6 pb-12">

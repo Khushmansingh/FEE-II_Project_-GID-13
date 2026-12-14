@@ -49,7 +49,7 @@ export function Header({ onMenuClick }) {
         }
     ];
 
-    const displayName = profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0] || 'Student';
+    const displayName = profile?.name || user?.username || user?.email?.split('@')[0] || 'Student';
 
     return (
         <header className="fixed top-0 left-0 lg:left-72 right-0 h-20 bg-surface-container-lowest/90 backdrop-blur-xl z-30 border-b border-surface-variant transition-all">

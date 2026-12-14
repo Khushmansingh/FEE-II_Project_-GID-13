@@ -13,7 +13,7 @@ import EditResourceModal from './forms/EditResourceModal';
 export function ResourceDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { user, profile } = useAuth();
+    const { user } = useAuth();
     const toast = useToast();
 
     const [note, setNote] = useState(null);
@@ -108,8 +108,7 @@ export function ResourceDetail() {
         );
     }
 
-    const currentUserName = profile?.name || user?.user_metadata?.username || user?.email;
-    const isOwner = note.uploader === currentUserName || note.uploader === user?.email;
+    const isOwner = Boolean(user?.id && note.user_id === user.id);
     const locationObj = LOCATIONS.find(l => l.id === note.location);
 
     return (

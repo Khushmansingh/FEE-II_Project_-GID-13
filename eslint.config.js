@@ -22,4 +22,10 @@ export default defineConfig([
       'no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
     },
   },
+  {
+    files: ['server/**/*.js', 'server/**/*.mjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
 ])
