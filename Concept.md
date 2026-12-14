@@ -7,7 +7,7 @@
 ## 1. Application Overview
 
 ### What It Is
-**Campus Vault** is a single-page web application (SPA) built with **React 19**, **Vite 8**, **Tailwind CSS v4**, and **Supabase**. It functions as a peer-to-peer academic resource repository where students can authenticate, upload study materials, browse and search shared notes by course, download files, track personal contribution analytics, and manage their academic profiles.
+**Campus Vault** is a single-page web application (SPA) built with **React 19**, **Vite 8**, **Tailwind CSS v4**, and a **Node.js / Express + MySQL 8** backend. It functions as a peer-to-peer academic resource repository where students can authenticate, upload study materials, browse and search shared notes by course, download files, track personal contribution analytics, and manage their academic profiles.
 
 ### Problem It Solves
 University students frequently share lecture slides, handwritten notes, past question papers, and revision guides across fragmented channels (chat groups, personal drives). Campus Vault centralizes these materials into a searchable, course-categorized repository with download tracking and personal contributor analytics.
@@ -17,8 +17,8 @@ University students frequently share lecture slides, handwritten notes, past que
 - **Intended Users:** University/college students (specifically tailored for **FEE-II Project (GID-13)** at **Chitkara University**, with default profile placeholders referencing Chitkara University and 3rd Year / Sem 3).
 
 ### Major Capabilities
-1. **Authentication & Password Recovery:** Email/password sign-up (with username metadata), sign-in, password reset email dispatch, and in-app password update flow via Supabase Auth.
-2. **Resource Upload:** Drag-and-drop or file-picker upload (up to 25 MB) with course category selection (`FEE-II`, `OPPS`, `DBMS`, `Discr`) and optional topic/chapter metadata, stored in Supabase Storage (`vault_files` bucket) and indexed in PostgreSQL (`files` table).
+1. **Authentication & Password Recovery:** Email/password sign-up (with username), sign-in, expiring password reset links (logged to the Express console for local dev), and in-app password update flow via `bcrypt` + JWT.
+2. **Resource Upload:** Drag-and-drop or file-picker upload (up to 25 MB) with course category selection (`FEE-II`, `OPPS`, `DBMS`, `Discr`) and optional topic/chapter metadata, stored on disk in `server/uploads/` via `multer` and indexed in MySQL (`files` table).
 3. **Resource Discovery (Browse):** Debounced full-text client-side search (title, topic/subject, uploader), course category filter chips, sorting (Recent, Popular, A–Z, Size), and Grid/List (table) view modes.
 4. **Resource Detail, Editing & Deletion:** Dedicated detail view (`/notes/:id`) with share-link copying, download tracking, owner-only metadata editing (`EditResourceModal`), and owner-only deletion (`ConfirmationModal`).
 5. **Analytics Dashboard:** Personal KPI cards (Total Uploads, Total Downloads, Vault Storage), Recharts Bar Chart (uploads by course) and Donut/Pie Chart (storage distribution by course), and a recent uploads list.
@@ -27,13 +27,13 @@ University students frequently share lecture slides, handwritten notes, past que
 
 ### Technology Stack Summary
 - **Frontend:** React `19.2.8`, React Router DOM `7.18.3`
-- **Backend-as-a-Service (BaaS):** Supabase (`@supabase/supabase-js` `2.115.0`) — Auth, PostgREST PostgreSQL, Storage
+- **Backend & Database:** Node.js + Express REST API (`express` `^5.2.1`), `mysql2` (`^3.22.0`), `bcrypt` (`^6.0.0`), `jsonwebtoken` (`^9.0.3`), `multer` (`^2.1.1`), `dotenv` (`^17.4.2`) — MySQL 8 (`campus_vault`) + local disk storage (`server/uploads/`)
 - **Data Visualization:** Recharts `3.10.1`
 - **Styling & Design System:** Tailwind CSS v4 (`@tailwindcss/postcss` `4.3.3`), CSS Custom Properties (`@theme` and `:root.dark` in `src/index.css`), Google Material Symbols Outlined, Plus Jakarta Sans font
 - **Build & Lint Tooling:** Vite `8.2.2`, ESLint `10.9.0`
 
 ### Current Development Status
-The application is a **working frontend SPA integrated with Supabase**. Core CRUD, authentication, analytics, and profile flows are implemented. However, several areas remain incomplete or carry technical debt (detailed in [Section 12: Current Implementation Status](#12-current-implementation-status)), including permissive RLS policies, missing SQL `DELETE` policies in `supabase_schema.sql`, string-based uploader ownership matching, hardcoded course categories, no automated test suite, and leftover legacy files from an earlier pre-Tailwind UI iteration.
+The application is a **full-stack React SPA backed by an Express REST API and local MySQL 8 database**. Core authentication, CRUD, file uploads/downloads, owner-only `user_id` authorization, analytics, profile flows, and API integration tests (`server/tests/test_api.mjs`, `server/tests/test_phase4_vite.mjs`) are implemented.
 
 ---
 
@@ -57,10 +57,31 @@ FEE-II Project/
 ├── public/
 │   ├── favicon.svg                          # Browser tab icon
 │   └── icons.svg                            # Static SVG icon asset
+├── database/
+│   ├── schema.sql                           # MySQL 8 database & table definitions
+│   ├── seed.sql                             # Default course locations (fee, opps, dbms, dis)
+│   └── queries.sql                          # Every parameterized SQL query used by the app
+├── server/
+│   ├── server.js                            # Express REST API server on port 4000
+│   ├── db.js                                # mysql2/promise connection pool
+│   ├── dev.js                               # Starts both Express (:4000) and Vite (:2100)
+│   ├── .env                                 # Local DB & JWT secrets (git-ignored)
+│   ├── .env.example                         # Environment variable placeholders
+│   ├── middleware/
+│   │   └── auth.js                          # JWT Bearer verification middleware
+│   ├── routes/
+│   │   ├── auth.js                          # Auth & password reset endpoints
+│   │   ├── files.js                         # File upload, CRUD, and download endpoints
+│   │   └── profile.js                       # Student profile GET/PUT endpoints
+│   ├── tests/
+│   │   ├── test_api.mjs                     # Automated API integration test suite
+│   │   └── test_phase4_vite.mjs             # Vite proxy & edge-case tests
+│   └── uploads/                             # Uploaded files stored on local disk (git-ignored)
 ├── src/
 │   ├── api/
-│   │   ├── filesService.js                  # Supabase DB & Storage CRUD for resources + LOCATIONS constant
-│   │   └── profileService.js                # Supabase DB queries/upserts for student profiles
+│   │   ├── apiClient.js                     # JWT storage & /api/* fetch wrapper
+│   │   ├── filesService.js                  # Express API CRUD & download calls + LOCATIONS
+│   │   └── profileService.js                # Express API queries/upserts for student profiles
 │   ├── components/
 │   │   ├── common/
 │   │   │   ├── Button.jsx                   # Reusable button with variants, sizes, icon & loading state
@@ -86,7 +107,7 @@ FEE-II Project/
 │   │   ├── Profile.jsx                      # Student profile & personal uploads page (/profile)
 │   │   └── ResourceDetail.jsx               # Single resource detail page (/notes/:id)
 │   ├── context/
-│   │   ├── AuthContext.jsx                  # Session, user, profile, and Supabase Auth actions
+│   │   ├── AuthContext.jsx                  # Session, user, profile, and JWT auth actions
 │   │   ├── ThemeContext.jsx                 # Light/Dark mode state persisted in localStorage
 │   │   └── ToastContext.jsx                 # Global animated toast notification queue & renderer
 │   ├── hooks/
@@ -101,23 +122,19 @@ FEE-II Project/
 │   ├── Browse.jsx                           # Active Browse Notes page (/browse)
 │   ├── index.css                            # Tailwind v4 @import, @theme design tokens, .dark overrides
 │   ├── Layout.jsx                           # [LEGACY/SHIM] 1-line re-export of components/layout/Layout
-│   ├── Login.jsx                            # [LEGACY/UNUSED] Pre-refactor login component
 │   ├── main.jsx                             # React DOM root mount
 │   ├── Nav.css                              # [LEGACY/UNUSED] Old CSS for Nav
-│   ├── Nav.jsx                              # [LEGACY/UNUSED] Pre-refactor top navbar using lucide-react
-│   ├── SignUp.jsx                           # [LEGACY/UNUSED] Pre-refactor sign-up component
-│   ├── supabaseClient.js                    # Supabase JS client initialization with env fallback
 │   └── UpdatePassword.jsx                   # Password reset completion form
-├── .gitignore                               # Ignores node_modules, dist, .env, logs, IDE files
-├── eslint.config.js                         # ESLint 10 flat config for JS/JSX + React Hooks/Refresh
+├── .gitignore                               # Ignores node_modules, dist, .env, server/.env, server/uploads/
+├── eslint.config.js                         # ESLint 10 flat config for JS/JSX + Node server files
 ├── index.html                               # HTML shell loading Google Fonts & Material Symbols
-├── package.json                             # Dependencies and npm scripts (dev, build, lint, preview)
+├── package.json                             # Dependencies and npm scripts (dev, server, dev:all, build, lint)
 ├── package-lock.json                        # Locked dependency tree
 ├── postcss.config.js                        # PostCSS config enabling @tailwindcss/postcss & autoprefixer
 ├── README.md                                # Project overview & quickstart
-├── supabase_schema.sql                      # PostgreSQL tables, RLS policies, and storage bucket SQL
+├── DATABASE_EXPLAINED.md                    # Student-friendly MySQL & backend guide
 ├── tailwind.config.js                       # Tailwind theme configuration (Stitch palette & typography)
-└── vite.config.js                           # Vite config (React plugin, dev server on port 2100)
+└── vite.config.js                           # Vite config (port 2100 + /api proxy to :4000)
 ```
 
 ---
@@ -126,12 +143,12 @@ FEE-II Project/
 
 ### 3.1 Authentication & Password Recovery
 - **What it does:** Allows students to sign in, create a new account (with username, email, and password), request a password-reset email, and set a new password when returning from a recovery link.
-- **Why it exists:** Protects workspace routes behind a Supabase Auth session and associates uploaded resources and profiles with an authenticated student identity.
-- **Files Involved:** `src/context/AuthContext.jsx`, `src/Auth.jsx`, `src/UpdatePassword.jsx`, `src/App.jsx`, `src/utils/validators.js`, `src/supabaseClient.js`.
+- **Why it exists:** Protects workspace routes behind a JWT session and associates uploaded resources and profiles with an authenticated `users.id`.
+- **Files Involved:** `src/context/AuthContext.jsx`, `src/Auth.jsx`, `src/UpdatePassword.jsx`, `src/App.jsx`, `src/utils/validators.js`, `src/api/apiClient.js`, `server/routes/auth.js`.
 - **How it works internally:**
-  1. `AuthProvider` initializes by calling `supabase.auth.getSession()` and subscribing to `supabase.auth.onAuthStateChange()`.
-  2. If `window.location.hash` contains `type=recovery` on mount, or `onAuthStateChange` emits `'PASSWORD_RECOVERY'`, `isRecoveringPassword` becomes `true`, causing `AppContent` to render `<UpdatePassword />`.
-  3. Whenever a session exists with `user.email`, `AuthProvider` fetches the corresponding row from `profiles` via `profileService.getProfile(email)`.
+  1. `AuthProvider` initializes by reading the JWT from `localStorage` (`campus_vault_token`) and calling `GET /api/auth/me`.
+  2. If `window.location.search` contains `?reset_token=...` on mount, `isRecoveringPassword` becomes `true`, causing `AppContent` to render `<UpdatePassword />`.
+  3. `/api/auth/me`, `/api/auth/signin`, and `/api/auth/signup` return both `user` and `profile` from MySQL.
   4. `Auth.jsx` validates inputs using `validateEmail`, `validatePassword(password, isSignUp)`, and `validateUsername` before calling `signIn`, `signUp`, or `resetPassword`.
 - **Dependencies:** All authenticated routes (`Dashboard`, `Browse`, `Home`, `ResourceDetail`, `Profile`) depend on `useAuth()` for `user` and `profile`.
 
@@ -145,9 +162,9 @@ FEE-II Project/
   3. Computes `uploaderName = profile?.name || user?.user_metadata?.username || user?.email || 'Anonymous'`.
   4. Calls `filesService.uploadFile(...)`:
      - Sanitizes filename (`file.name.replace(/[^a-zA-Z0-9._-]/g, '_')`) and prepends timestamp + random string under `${locationId}/`.
-     - Uploads binary to Supabase Storage bucket `vault_files`.
-     - Inserts metadata row into `files` table.
-     - **Rollback:** If the database insert fails, `filesService.uploadFile` removes the already-uploaded object from `vault_files` and rethrows the error.
+     - Sends `multipart/form-data` to `POST /api/files` (`server/routes/files.js`).
+     - Express (`multer`) sanitizes filename and saves binary to `server/uploads/` (25 MB limit), then inserts metadata into MySQL `files` table.
+     - **Rollback:** If the MySQL insert fails, `server/routes/files.js` removes the saved file from `server/uploads/` and returns an error.
   5. Navigates to `/notes/${uploadedFile.id}` (or `/browse` if no ID returned).
 
 ### 3.3 Browse, Search, Filter, Sort & View Modes
@@ -164,13 +181,12 @@ FEE-II Project/
 - **What it does:** Shows full metadata for a single resource (`/notes/:id`), allows any user to download it or copy the share URL, and allows the owner to edit metadata or permanently delete it.
 - **Files Involved:** `src/components/ResourceDetail.jsx`, `src/api/filesService.js`, `src/components/forms/EditResourceModal.jsx`, `src/components/common/ConfirmationModal.jsx`.
 - **Download Mechanism (`filesService.downloadFile`):**
-  1. Downloads file `Blob` from `supabase.storage.from('vault_files').download(note.storage_path)`.
-  2. Creates an object URL (`URL.createObjectURL(data)`), appends a temporary `<a download={note.title}>` element, clicks it, removes it, and revokes the URL.
-  3. Increments `downloads` in the `files` table (`(note.downloads || 0) + 1`) and updates local React state.
+  1. Requests `GET /api/files/:id/download` with Bearer JWT; backend atomically runs `UPDATE files SET downloads = downloads + 1 WHERE id = ?` and streams the file from `server/uploads/`.
+  2. Frontend creates an object URL (`URL.createObjectURL(blob)`), triggers `<a download={note.title}>`, and revokes the URL.
 - **Edit Mechanism (`EditResourceModal`):**
-  - Validates `title` (`validateRequired`), calls `filesService.updateFile(note.id, { name, subject, location_id })`, triggers `onSuccess(updated)` callback to patch parent state, and closes modal.
+  - Validates `title` (`validateRequired`), calls `filesService.updateFile(note.id, { name, subject, location_id })` (`PATCH /api/files/:id`), triggers `onSuccess(updated)` callback, and closes modal.
 - **Delete Mechanism (`filesService.deleteFile`):**
-  - Removes object from `vault_files` bucket (if `storagePath` is truthy), then deletes the row from `files` table by `id`.
+  - Calls `DELETE /api/files/:id`; backend verifies `file.user_id === req.user.id`, deletes the row from MySQL `files`, and removes the file from `server/uploads/`.
 
 ### 3.5 Analytics Dashboard
 - **What it does:** Displays personal contribution metrics for the signed-in user: Total Uploads, Total Downloads, Vault Storage used, a Bar Chart of uploads per course, a Donut Chart of storage bytes per course, and the 5 most recent uploads with View and Delete actions.
@@ -201,12 +217,12 @@ Exports `LOCATIONS` (array of 4 course objects: `fee`, `opps`, `dbms`, `dis`) an
 
 | Method | Parameters | Return Value | Internal Working & Error Handling |
 |---|---|---|---|
-| `fetchFiles()` | None | `Promise<Array<NormalizedNote>>` | Queries `files` ordered by `created_at DESC`. Throws on Supabase error. Normalizes fields (`name`→`title`, `location_id`→`location`, `created_at`→`date`, `file_type`→`type`). |
-| `fetchFileById(id)` | `id: string` (UUID) | `Promise<NormalizedNote \| null>` | Queries `files` with `.eq('id', id).single()`. Throws on Supabase error; returns `null` if `!data`. |
-| `uploadFile({ file, locationId, subject, uploader })` | `file: File`, `locationId: string`, `subject?: string`, `uploader?: string` | `Promise<DbFileRow>` | Uploads to `vault_files` at `${locationId}/${timestamp}_${rand}_${safeName}`, then inserts into `files`. Rolls back storage object if DB insert fails. |
-| `updateFile(id, { name, subject, location_id })` | `id: string`, partial metadata object | `Promise<DbFileRow>` | Builds `updates` for defined keys, updates `files` where `id = id`, returns `.single()`. Throws on error. |
-| `deleteFile(id, storagePath)` | `id: string`, `storagePath?: string` | `Promise<true>` | Removes `storagePath` from `vault_files` (if provided), then deletes row from `files` where `id = id`. Throws on DB error. |
-| `downloadFile(note)` | `note: NormalizedNote` | `Promise<number>` | Downloads Blob from `vault_files`, triggers browser download via temporary `<a>` + `URL.createObjectURL`, updates `downloads` count in `files`, returns `newDownloads`. |
+| `fetchFiles()` | None | `Promise<Array<NormalizedNote>>` | Calls `GET /api/files` (joined with `users`/`profiles` for `uploader`). Normalizes fields (`name`→`title`, `location_id`→`location`, `created_at`→`date`, `file_type`→`type`). |
+| `fetchFileById(id)` | `id: string` (UUID) | `Promise<NormalizedNote \| null>` | Calls `GET /api/files/:id`. Returns `null` if not found (`404`). |
+| `uploadFile({ file, locationId, subject })` | `file: File`, `locationId: string`, `subject?: string` | `Promise<DbFileRow>` | Posts `FormData` to `POST /api/files` (`multer` saves to `server/uploads/`). Rolls back disk file if MySQL insert fails. |
+| `updateFile(id, { name, subject, location_id })` | `id: string`, partial metadata object | `Promise<DbFileRow>` | Calls `PATCH /api/files/:id` (server enforces `user_id` ownership). |
+| `deleteFile(id)` | `id: string` | `Promise<true>` | Calls `DELETE /api/files/:id` (server enforces `user_id` ownership, deletes MySQL row & disk file). |
+| `downloadFile(note)` | `note: NormalizedNote` | `Promise<number>` | Fetches blob from `GET /api/files/:id/download` (atomic `downloads + 1` on server) and triggers browser save. |
 
 #### `profileService` (`src/api/profileService.js`)
 
@@ -220,7 +236,7 @@ Exports `LOCATIONS` (array of 4 course objects: `fee`, `opps`, `dbms`, `dis`) an
 - **`AuthProvider` / `useAuth()` (`src/context/AuthContext.jsx`):**
   - State: `session`, `user`, `profile`, `loading`, `isRecoveringPassword`.
   - Methods: `signIn(email, password)`, `signUp(email, password, username)`, `signOut()`, `resetPassword(email)`, `updatePassword(newPassword)`, `refreshProfile(currentUser)`.
-  - Side effects: Subscribes to `supabase.auth.onAuthStateChange`; unsubscribes on unmount.
+  - Side effects: Reads/writes JWT in `localStorage['campus_vault_token']` and fetches `/api/auth/me` on mount.
 - **`ThemeProvider` / `useTheme()` (`src/context/ThemeContext.jsx`):**
   - State: `theme` (`'light' | 'dark'`). Returns `{ theme, toggleTheme, isDark }`.
   - Side effects: Mutates `document.documentElement.classList` and `localStorage['theme']`.
@@ -263,7 +279,7 @@ Exports `LOCATIONS` (array of 4 course objects: `fee`, `opps`, `dbms`, `dis`) an
 
 ## 5. Application Architecture and Data Flow
 
-Campus Vault is a **client-rendered React SPA** that communicates directly with **Supabase** (PostgREST, GoTrue Auth, and Storage) using the browser-side `@supabase/supabase-js` SDK. There is no custom Node/Express backend server.
+Campus Vault is a **client-rendered React SPA** (Vite on port `2100`) that communicates with a local **Node.js / Express REST API** (port `4000`) via Vite's `/api` proxy. Express executes raw parameterized SQL queries against **MySQL 8** (`campus_vault`) and stores uploaded files in `server/uploads/`.
 
 ```mermaid
 flowchart TB
@@ -296,52 +312,65 @@ flowchart TB
     Services --> FilesSvc["filesService.js"]
     Services --> ProfSvc["profileService.js"]
 
-    FilesSvc -->|"PostgREST / Storage SDK"| Supa["Supabase Cloud (Auth + PostgreSQL + vault_files Bucket)"]
-    ProfSvc -->|"PostgREST SDK"| Supa
-    Auth -->|"GoTrue Auth SDK"| Supa
+    FilesSvc -->|"HTTP /api/files"| Express["Express API (:4000)"]
+    ProfSvc -->|"HTTP /api/profile"| Express
+    Auth -->|"HTTP /api/auth"| Express
+    Express -->|"mysql2/promise"| MySQL[("MySQL 8 (campus_vault)")]
+    Express -->|"multer / fs"| Uploads["server/uploads/"]
 ```
 
 ### State Management & Data Fetching
 - **Global State:** Managed via React Context (`AuthContext`, `ThemeContext`, `ToastContext`).
-- **Server State / Caching:** There is **no global query cache** (e.g., React Query/SWR). Each page (`Dashboard`, `Browse`, `ResourceDetail`, `Profile`) fetches fresh data from Supabase on mount (or tab switch) using `useEffect` with an `ignore` cleanup flag to prevent state updates on unmounted components, and updates local component state optimistically/after mutations.
-- **Error Handling:** Service methods throw Supabase errors; page components catch them, log to `console.error`, and surface user-friendly messages via `toast.error(...)`.
+- **Server State / Caching:** There is **no global query cache** (e.g., React Query/SWR). Each page (`Dashboard`, `Browse`, `ResourceDetail`, `Profile`) fetches fresh data from `/api/*` on mount (or tab switch) using `useEffect` with an `ignore` cleanup flag to prevent state updates on unmounted components.
+- **Error Handling:** Express returns JSON `{ error }` responses; `apiClient.js` throws `Error(payload.error)`, and page components catch them and show `toast.error(...)`.
 
 ---
 
 ## 6. Database Documentation
 
-The PostgreSQL schema is defined in [`supabase_schema.sql`](supabase_schema.sql).
+The MySQL 8 schema is defined in [`database/schema.sql`](database/schema.sql), seed data in [`database/seed.sql`](database/seed.sql), and all application queries in [`database/queries.sql`](database/queries.sql).
 
 ### Tables & Relationships
 
 ```mermaid
 erDiagram
+    users ||--|| profiles : "user_id -> id (ON DELETE CASCADE)"
+    users ||--o{ files : "user_id -> id (ON DELETE CASCADE)"
     locations ||--o{ files : "location_id -> id (ON DELETE CASCADE)"
+    users {
+        CHAR_36 id PK
+        VARCHAR_255 email UK "NOT NULL"
+        VARCHAR_100 username "NOT NULL"
+        VARCHAR_255 password_hash "NOT NULL"
+        VARCHAR_64 reset_token_hash
+        TIMESTAMP reset_token_expires
+        TIMESTAMP created_at "DEFAULT CURRENT_TIMESTAMP"
+    }
     locations {
-        TEXT id PK
-        TEXT name "NOT NULL"
-        TIMESTAMPTZ created_at "DEFAULT now() UTC"
+        VARCHAR_50 id PK
+        VARCHAR_100 name "NOT NULL"
+        TIMESTAMP created_at "DEFAULT CURRENT_TIMESTAMP"
     }
     files {
-        UUID id PK "DEFAULT gen_random_uuid()"
-        TEXT name "NOT NULL"
+        CHAR_36 id PK
+        CHAR_36 user_id FK "NOT NULL"
+        VARCHAR_50 location_id FK "NOT NULL"
+        VARCHAR_255 name "NOT NULL"
         BIGINT size_bytes "NOT NULL"
-        TEXT location_id FK "NOT NULL"
-        TEXT storage_path "NOT NULL"
-        TIMESTAMPTZ created_at "DEFAULT now() UTC"
+        VARCHAR_500 storage_path "NOT NULL"
         BIGINT downloads "DEFAULT 0"
-        TEXT subject
-        TEXT uploader
-        TEXT file_type
+        VARCHAR_255 subject
+        VARCHAR_50 file_type
+        TIMESTAMP created_at "DEFAULT CURRENT_TIMESTAMP"
     }
     profiles {
-        UUID id PK "DEFAULT gen_random_uuid()"
-        TEXT name "NOT NULL"
-        TEXT email UK "UNIQUE NOT NULL"
-        TEXT branch
-        TEXT year
+        CHAR_36 id PK
+        CHAR_36 user_id UK,FK "NOT NULL"
+        VARCHAR_150 name "NOT NULL"
+        VARCHAR_200 branch
+        VARCHAR_100 year
         TEXT bio
-        TIMESTAMPTZ created_at "DEFAULT now() UTC"
+        TIMESTAMP created_at "DEFAULT CURRENT_TIMESTAMP"
     }
 ```
 
@@ -353,26 +382,17 @@ erDiagram
 | `dbms` | `DBMS` |
 | `dis` | `Discr` |
 
-### Storage Bucket
-- **`vault_files`**: Created as a **public** bucket (`public = true`). Objects are stored at `${locationId}/${timestamp}_${random}_${sanitizedFilename}`.
-
-### Row Level Security (RLS) Policies
-RLS is enabled on `locations`, `files`, and `profiles`. All configured policies are currently **public/open**:
-- `locations`: `SELECT` (`USING (true)`).
-- `files`: `SELECT` (`USING (true)`), `INSERT` (`WITH CHECK (true)`), `UPDATE` (`USING (true)`).
-- `profiles`: `SELECT` (`USING (true)`), `INSERT` (`WITH CHECK (true)`), `UPDATE` (`USING (true)`).
-- `storage.objects`: `SELECT` and `INSERT` scoped to `bucket_id = 'vault_files'`.
-
-> **Important Schema Gap:** `supabase_schema.sql` does **not** define `DELETE` policies for `files` or `storage.objects`. Unless `DELETE` policies are configured manually in the Supabase dashboard, `filesService.deleteFile` may be blocked by RLS in production.
+### Local File Storage
+- **`server/uploads/`**: Uploaded files are stored locally on disk with sanitized unique filenames (`${Date.now()}_${randomHex}_${sanitizedFilename}`). `files.storage_path` stores only the basename, and `server/routes/files.js` validates paths to block path traversal.
 
 ---
 
 ## 7. API and External Integrations
 
-There are no custom REST/GraphQL endpoints in this repository. All backend operations are executed via `@supabase/supabase-js` (`supabase` instance in `src/supabaseClient.js`):
-- **Supabase Auth (`supabase.auth`):** `getSession`, `onAuthStateChange`, `signInWithPassword`, `signUp`, `signOut`, `resetPasswordForEmail`, `updateUser`.
-- **Supabase PostgREST (`supabase.from(...)`):** CRUD on `files` and `profiles`.
-- **Supabase Storage (`supabase.storage.from('vault_files')`):** `upload`, `download`, `remove`.
+All backend operations run through the Express REST API in `server/` (proxied by Vite from `/api/*` to `http://localhost:4000`):
+- **Auth (`server/routes/auth.js`):** `POST /api/auth/signup`, `POST /api/auth/signin`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, `POST /api/auth/update-password`.
+- **Files (`server/routes/files.js`):** `GET /api/files`, `GET /api/files/:id`, `POST /api/files`, `PATCH /api/files/:id`, `DELETE /api/files/:id`, `GET /api/files/:id/download`.
+- **Profile (`server/routes/profile.js`):** `GET /api/profile`, `PUT /api/profile`.
 - **Google Fonts CDN (`index.html` & `src/index.css`):** Loads `Plus Jakarta Sans`, `Outfit`, `Inter`, and `Material Symbols Outlined`.
 
 ---
@@ -380,14 +400,18 @@ There are no custom REST/GraphQL endpoints in this repository. All backend opera
 ## 8. Configuration and Environment Variables
 
 ### Environment Variables
-Loaded via `import.meta.env` in `src/supabaseClient.js`:
+Loaded via `dotenv` in `server/db.js` and `server/server.js` from `server/.env` (see `server/.env.example`):
 
-| Variable | Required | Description | Fallback Behavior |
+| Variable | Required | Description | Default |
 |---|---|---|---|
-| `VITE_SUPABASE_URL` | Yes | Supabase project URL (`https://<project-ref>.supabase.co`) | Falls back to `https://placeholder.supabase.co` with a `console.warn` |
-| `VITE_SUPABASE_ANON_KEY` | Yes | Supabase public anonymous API key | Falls back to `'placeholder'` with a `console.warn` |
-
-> Create a `.env` file in the project root (ignored by `.gitignore`). Never commit real keys.
+| `PORT` | No | Express API port | `4000` |
+| `DB_HOST` | Yes | MySQL host | `127.0.0.1` |
+| `DB_PORT` | No | MySQL port | `3306` |
+| `DB_USER` | Yes | MySQL username | `root` |
+| `DB_PASSWORD` | Yes | MySQL password (never commit) | `''` |
+| `DB_NAME` | Yes | MySQL database name | `campus_vault` |
+| `JWT_SECRET` | Yes | Secret used to sign/verify JWTs (server exits if missing) | None |
+| `CLIENT_URL` | No | Frontend origin used in console password-reset links | `http://localhost:2100` |
 
 ### Configuration Files
 - [`vite.config.js`](vite.config.js): Configures `@vitejs/plugin-react` and sets dev server port to `2100`.
@@ -403,7 +427,7 @@ Loaded via `import.meta.env` in `src/supabaseClient.js`:
 From [`package.json`](package.json):
 
 ### Runtime Dependencies
-- **`@supabase/supabase-js` (`^2.115.0`)**: Client SDK for Supabase Auth, PostgreSQL queries, and Storage operations (`src/supabaseClient.js`, `src/context/AuthContext.jsx`, `src/api/*`).
+- **`express`, `mysql2`, `bcrypt`, `jsonwebtoken`, `multer`, `dotenv`**: Backend REST API, MySQL 8 connection pool, password hashing, JWT auth, file uploads, and env loading.
 - **`react` (`^19.2.8`) & `react-dom` (`^19.2.8`)**: Core UI library and DOM renderer (`src/main.jsx`).
 - **`react-router-dom` (`^7.18.3`)**: Client-side routing, `<BrowserRouter>`, `<Routes>`, `<Route>`, `<Outlet>`, `<NavLink>`, `<Link>`, `useParams`, `useNavigate` (`src/App.jsx`, layout, and pages).
 - **`recharts` (`^3.10.1`)**: Renders responsive `BarChart` and `PieChart` in `src/components/Dashboard.jsx`.
@@ -425,23 +449,23 @@ From [`package.json`](package.json):
 ## 10. Complete User Workflows
 
 ### Workflow 1: First-Time Sign Up & Profile Setup
-1. User opens the app → `AuthProvider` runs `supabase.auth.getSession()` → `session` is `null` → `AppContent` renders `<Auth />`.
+1. User opens the app → `AuthProvider` checks `localStorage['campus_vault_token']` → if missing, `AppContent` renders `<Auth />`.
 2. User switches tab to **Create Account**, enters `username`, `email`, and `password` (≥ 8 chars), and submits.
-3. `Auth.jsx` validates inputs and calls `signUp(email, password, username)` → Supabase creates user with `user_metadata.username`.
+3. `Auth.jsx` validates inputs and calls `signUp(email, password, username)` → Express creates `users` + default `profiles` rows in MySQL and returns a JWT.
 4. Once authenticated (`session` becomes truthy), `AppContent` mounts `BrowserRouter` and redirects `/` → `/dashboard`.
 5. User navigates to `/profile`, edits `name`, `branch`, `year`, `bio`, and clicks **Save Profile** → `profileService.upsertProfile` writes to `profiles` and `refreshProfile` updates `AuthContext`.
 
 ### Workflow 2: Uploading & Viewing a Resource
 1. User navigates to `/upload` (`Home.jsx`) via Sidebar or Header button.
 2. User drops a file (≤ 25 MB) into the drop zone, selects a course (`LOCATIONS`), optionally enters a topic/chapter name, and submits.
-3. `filesService.uploadFile` uploads binary to `vault_files/${locationId}/...` and inserts a row into `files` with `uploader` set to `profile?.name || user?.user_metadata?.username || user?.email || 'Anonymous'`.
+3. `filesService.uploadFile` posts `FormData` to `POST /api/files` (`multer` saves to `server/uploads/` and inserts into MySQL `files` with `user_id` from the JWT).
 4. App navigates to `/notes/:id` (`ResourceDetail.jsx`), which fetches the record via `filesService.fetchFileById(id)` and renders metadata + Share/Edit/Delete/Download actions.
 
 ### Workflow 3: Browsing, Filtering & Downloading
 1. User navigates to `/browse` (`Browse.jsx`).
 2. `Browse` fetches all files via `filesService.fetchFiles()`.
 3. User types in the search bar (debounced 250 ms), clicks a course filter chip, chooses a sort order, or toggles Grid/List view.
-4. User clicks **Download** → `filesService.downloadFile(note)` downloads the blob from `vault_files`, triggers a browser save, increments `downloads` in `files`, and updates UI state.
+4. User clicks **Download** → `filesService.downloadFile(note)` fetches `GET /api/files/:id/download` (which atomically increments `downloads` in MySQL and streams from `server/uploads/`), triggers a browser save, and updates UI state.
 
 ---
 
@@ -456,15 +480,10 @@ From [`package.json`](package.json):
 - Student academic profile CRUD and personal uploads list (`Profile.jsx`, `profileService.js`).
 - Persistent Light/Dark theme and animated Toast system (`ThemeContext.jsx`, `ToastContext.jsx`).
 
-### Known Bugs, Gaps & Technical Debt
-1. **String-Based Ownership Matching:** `files` has no `user_id` column. Ownership (`isOwner` in `Browse.jsx` and `ResourceDetail.jsx`) and personal filtering (`Dashboard.jsx`, `Profile.jsx`) compare `file.uploader` against `profile?.name || user?.user_metadata?.username || user?.email`. Changing `profile.name` in `Profile.jsx` orphans previously uploaded files from ownership checks and personal stats.
-2. **Missing `DELETE` RLS Policies in `supabase_schema.sql`:** `files` and `storage.objects` have `SELECT`/`INSERT`/`UPDATE` policies in `supabase_schema.sql`, but no `DELETE` policy.
-3. **Permissive Public RLS Policies:** All `files` and `profiles` policies use `USING (true)` / `WITH CHECK (true)` instead of `auth.uid()` checks.
-4. **Hardcoded `LOCATIONS`:** `LOCATIONS` in `src/api/filesService.js` is hardcoded rather than queried from the `locations` table.
-5. **Full Page Reload on EmptyState CTAs:** `Dashboard.jsx` (L337), `Browse.jsx` (L242), and `Profile.jsx` (L247) use `window.location.href = '/upload'` instead of React Router's `navigate('/upload')`.
-6. **Non-Atomic Download Counter:** `filesService.downloadFile` computes `(note.downloads || 0) + 1` on the client, which is susceptible to race conditions under concurrent downloads.
-7. **Legacy / Unused Files Present:** `src/Login.jsx`, `src/SignUp.jsx`, `src/Nav.jsx`, `src/Layout.jsx`, `src/App.css`, `src/Browse.css`, `src/Nav.css`, `src/components/Dashboard.css`, and `src/components/Home.css` are not used by the active application.
-8. **No Automated Tests:** No unit, integration, or E2E test suite exists in the repository.
+### Known Remaining Items
+1. **Hardcoded `LOCATIONS`:** `LOCATIONS` in `src/api/filesService.js` is hardcoded rather than queried from the `locations` table.
+2. **Full Page Reload on EmptyState CTAs:** `Dashboard.jsx`, `Browse.jsx`, and `Profile.jsx` use `window.location.href = '/upload'` instead of React Router's `navigate('/upload')`.
+3. **Legacy CSS Files Present:** `src/App.css`, `src/Browse.css`, `src/Nav.css`, `src/components/Dashboard.css`, and `src/components/Home.css` are kept in the repository but unused by the active UI.
 
 ---
 
@@ -475,15 +494,20 @@ From [`package.json`](package.json):
 # 1. Install dependencies
 npm install
 
-# 2. Configure environment variables in .env (project root)
-# VITE_SUPABASE_URL=https://your-project.supabase.co
-# VITE_SUPABASE_ANON_KEY=your-anon-key
+# 2. Configure environment variables in server/.env (copy from server/.env.example)
+# DB_HOST=127.0.0.1
+# DB_PORT=3306
+# DB_USER=root
+# DB_PASSWORD=your_mysql_password
+# DB_NAME=campus_vault
+# JWT_SECRET=your_random_secret
 
-# 3. Initialize database in Supabase SQL Editor using supabase_schema.sql
-# (Also add DELETE policies on `files` and `storage.objects` if RLS is active)
+# 3. Initialize database in MySQL
+# mysql -h 127.0.0.1 -P 3306 -u root -p < database/schema.sql
+# mysql -h 127.0.0.1 -P 3306 -u root -p < database/seed.sql
 
-# 4. Start development server (runs on http://localhost:2100)
-npm run dev
+# 4. Start both backend (:4000) and frontend (:2100)
+npm run dev:all
 ```
 
 ### Build & Lint
@@ -499,7 +523,7 @@ npm run preview  # Preview production build
 3. Optionally add a navigation entry to `navItems` in `src/components/layout/Sidebar.jsx`.
 
 ### Adding a New Course Category
-Because `LOCATIONS` is currently hardcoded in `src/api/filesService.js` **and** mirrored as rows in the `locations` PostgreSQL table (`supabase_schema.sql`), you must update **both** `LOCATIONS` in `src/api/filesService.js` and insert the matching row into `locations` in Supabase (due to the foreign key constraint `files.location_id REFERENCES locations(id)`).
+Because `LOCATIONS` is currently hardcoded in `src/api/filesService.js` **and** mirrored as rows in the `locations` MySQL table (`database/seed.sql`), you must update **both** `LOCATIONS` in `src/api/filesService.js` and insert the matching row into `locations` in MySQL (due to the foreign key constraint `files.location_id REFERENCES locations(id)`).
 
 ---
 
@@ -511,6 +535,6 @@ Because `LOCATIONS` is currently hardcoded in `src/api/filesService.js` **and** 
    - `src/Login.jsx`, `src/SignUp.jsx`, `src/Nav.jsx`, and all `.css` files except `src/index.css` are legacy and unused. Do not modify them expecting UI changes.
 2. **Preserve Normalized Note Shape:** `filesService.fetchFiles()` and `fetchFileById()` map DB column `name` → `title`, `location_id` → `location`, `created_at` → `date`, and `file_type` → `type`. However, `filesService.updateFile()` returns raw DB columns (`name`, `subject`, `location_id`). Callers like `Browse.jsx` and `ResourceDetail.jsx` manually map those back in `onSuccess`. Keep this mapping consistent.
 3. **Do Not Break Auth / Recovery Gate in `src/App.jsx`:** `BrowserRouter` is intentionally mounted only when `session` is truthy and `isRecoveringPassword` is false. Changing this order without adding route guards will expose authenticated routes to unauthenticated users.
-4. **Respect Ownership Logic:** Until `files` is migrated to store `user_id` (UUID), `uploader` string matching (`profile?.name || user?.user_metadata?.username || user?.email`) is the sole mechanism controlling Edit/Delete visibility and Dashboard/Profile filtering.
+4. **Respect `user_id` Ownership Logic:** `files.user_id` (UUID) is the source of truth for Edit/Delete authorization (enforced on the Express server) and Dashboard/Profile filtering. `uploader` is computed dynamically via `JOIN users` + `LEFT JOIN profiles`.
 5. **Preserve Styling Tokens:** Colors and dark mode rely on Tailwind v4 `@theme` variables and `:root.dark` overrides in `src/index.css`. Use semantic token classes (e.g., `bg-surface-container-lowest`, `text-on-surface`, `text-primary`) rather than hardcoded hex values so dark mode continues to work.
 6. **Inspect Before Replacing:** Always read the target file and its callers (`filesService.js`, `AuthContext.jsx`, `App.jsx`) before refactoring, and run `npm run lint` and `npm run build` after any code change.
