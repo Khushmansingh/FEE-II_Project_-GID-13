@@ -7,6 +7,37 @@ export const LOCATIONS = [
     { id: 'dis', name: 'Discr', description: 'Discrete Mathematics' },
 ];
 
+export const FILE_STATUSES = [
+    {
+        id: 'published',
+        label: 'Published',
+        description: 'Initialized and visible to all students',
+        icon: 'public',
+        badgeClass: 'bg-tertiary-fixed/60 text-tertiary',
+    },
+    {
+        id: 'pending',
+        label: 'Pending Approval',
+        description: 'Uploaded by student, awaiting admin initialization',
+        icon: 'hourglass_top',
+        badgeClass: 'bg-secondary-fixed/60 text-secondary',
+    },
+    {
+        id: 'under_investigation',
+        label: 'Under Investigation',
+        description: 'Hidden from students due to leak/integrity review',
+        icon: 'gavel',
+        badgeClass: 'bg-error-container/70 text-error',
+    },
+    {
+        id: 'hidden',
+        label: 'Hidden',
+        description: 'Unlisted by admin',
+        icon: 'visibility_off',
+        badgeClass: 'bg-surface-container-high text-on-surface-variant',
+    },
+];
+
 function normalizeFile(file) {
     if (!file) return null;
     return {
@@ -21,6 +52,8 @@ function normalizeFile(file) {
         type: file.file_type || file.name.split('.').pop().toUpperCase(),
         size_bytes: Number(file.size_bytes) || 0,
         storage_path: file.storage_path,
+        status: file.status || 'published',
+        moderation_note: file.moderation_note || '',
     };
 }
 
@@ -29,10 +62,11 @@ function normalizeFile(file) {
  */
 export const filesService = {
     /**
-     * Fetch all files from MySQL via Express API
+     * Fetch files from MySQL via Express API
      */
-    async fetchFiles() {
-        const data = await apiRequest('/api/files');
+    async fetchFiles(status) {
+        const query = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
+        const data = await apiRequest(`/api/files${query}`);
         return (data || []).map(normalizeFile);
     },
 
@@ -67,18 +101,21 @@ export const filesService = {
     },
 
     /**
-     * Update resource metadata (name, subject, location_id)
+     * Update resource metadata (name, subject, location_id) and optional admin visibility fields
      */
-    async updateFile(id, { name, subject, location_id }) {
+    async updateFile(id, { name, subject, location_id, status, moderation_note }) {
         const updates = {};
         if (name !== undefined) updates.name = name;
         if (subject !== undefined) updates.subject = subject;
         if (location_id !== undefined) updates.location_id = location_id;
+        if (status !== undefined) updates.status = status;
+        if (moderation_note !== undefined) updates.moderation_note = moderation_note;
 
-        return await apiRequest(`/api/files/${encodeURIComponent(id)}`, {
+        const data = await apiRequest(`/api/files/${encodeURIComponent(id)}`, {
             method: 'PATCH',
             body: updates,
         });
+        return normalizeFile(data);
     },
 
     /**

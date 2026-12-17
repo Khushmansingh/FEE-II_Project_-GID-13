@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { filesService, LOCATIONS } from '../api/filesService';
+import { filesService, LOCATIONS, FILE_STATUSES } from '../api/filesService';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { formatBytes, formatDate } from '../utils/formatters';
@@ -13,7 +13,7 @@ import EditResourceModal from './forms/EditResourceModal';
 export function ResourceDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { user } = useAuth();
+    const { user, isAdmin } = useAuth();
     const toast = useToast();
 
     const [note, setNote] = useState(null);
@@ -109,7 +109,9 @@ export function ResourceDetail() {
     }
 
     const isOwner = Boolean(user?.id && note.user_id === user.id);
+    const canManage = isOwner || isAdmin;
     const locationObj = LOCATIONS.find(l => l.id === note.location);
+    const statusMeta = FILE_STATUSES.find(s => s.id === note.status);
 
     return (
         <div className="flex flex-col w-full max-w-4xl mx-auto gap-6 pb-12 animate-in fade-in duration-200">
@@ -133,7 +135,7 @@ export function ResourceDetail() {
                         Share
                     </Button>
 
-                    {isOwner && (
+                    {canManage && (
                         <>
                             <Button
                                 variant="outline"
@@ -172,7 +174,18 @@ export function ResourceDetail() {
                                     {note.subject}
                                 </span>
                             )}
+                            {statusMeta && note.status !== 'published' && (
+                                <span className={`px-3 py-1 rounded-full font-label-sm text-xs font-bold inline-flex items-center gap-1 ${statusMeta.badgeClass}`}>
+                                    <span className="material-symbols-outlined text-xs">{statusMeta.icon}</span>
+                                    {statusMeta.label}
+                                </span>
+                            )}
                         </div>
+                        {note.moderation_note && (
+                            <p className="text-xs text-error font-medium mb-1">
+                                Moderation note: {note.moderation_note}
+                            </p>
+                        )}
                         <h1 className="font-headline-md text-2xl sm:text-3xl font-bold text-on-surface tracking-tight break-words">
                             {note.title}
                         </h1>
@@ -255,12 +268,7 @@ export function ResourceDetail() {
                 onClose={() => setShowEditModal(false)}
                 note={note}
                 onSuccess={(updated) => {
-                    setNote(prev => ({
-                        ...prev,
-                        title: updated.name,
-                        subject: updated.subject,
-                        location: updated.location_id
-                    }));
+                    setNote(updated);
                 }}
             />
         </div>

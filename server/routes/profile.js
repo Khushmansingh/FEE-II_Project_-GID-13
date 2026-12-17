@@ -1,25 +1,25 @@
 import { Router } from 'express';
-import crypto from 'crypto';
-import pool from '../db.js';
+import { supaRest } from '../supabase.js';
 import { requireAuth } from '../middleware/auth.js';
 
 const router = Router();
 
+function normalizeProfile(row) {
+    if (!row) return null;
+    return {
+        ...row,
+        user_id: row.id,
+    };
+}
+
 /**
  * GET /api/profile
- * Returns the logged-in user's academic profile.
+ * Returns the logged-in user's academic profile from Supabase.
  */
 router.get('/', requireAuth, async (req, res, next) => {
     try {
-        const [rows] = await pool.execute(
-            `SELECT p.id, p.user_id, u.email, p.name, p.branch, p.year, p.bio, p.created_at
-             FROM profiles p
-             JOIN users u ON u.id = p.user_id
-             WHERE p.user_id = ?
-             LIMIT 1`,
-            [req.user.id]
-        );
-        return res.json({ profile: rows[0] || null });
+        const rows = await supaRest(`profiles?id=eq.${encodeURIComponent(req.user.id)}&select=*&limit=1`);
+        return res.json({ profile: normalizeProfile(rows[0] || null) });
     } catch (err) {
         return next(err);
     }
@@ -27,7 +27,7 @@ router.get('/', requireAuth, async (req, res, next) => {
 
 /**
  * PUT /api/profile
- * Creates or updates the logged-in user's academic profile.
+ * Creates or updates the logged-in user's academic profile in Supabase.
  */
 router.put('/', requireAuth, async (req, res, next) => {
     const fallbackName = req.user.username || req.user.email.split('@')[0];
@@ -37,28 +37,20 @@ router.put('/', requireAuth, async (req, res, next) => {
     const bio = (req.body?.bio || '').trim() || 'Student at Chitkara University exploring technology.';
 
     try {
-        const profileId = crypto.randomUUID();
-        await pool.execute(
-            `INSERT INTO profiles (id, user_id, name, branch, year, bio)
-             VALUES (?, ?, ?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-               name = VALUES(name),
-               branch = VALUES(branch),
-               year = VALUES(year),
-               bio = VALUES(bio)`,
-            [profileId, req.user.id, name, branch, year, bio]
-        );
+        const rows = await supaRest('profiles', {
+            method: 'POST',
+            headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+            body: JSON.stringify({
+                id: req.user.id,
+                email: req.user.email,
+                name,
+                branch,
+                year,
+                bio,
+            }),
+        });
 
-        const [rows] = await pool.execute(
-            `SELECT p.id, p.user_id, u.email, p.name, p.branch, p.year, p.bio, p.created_at
-             FROM profiles p
-             JOIN users u ON u.id = p.user_id
-             WHERE p.user_id = ?
-             LIMIT 1`,
-            [req.user.id]
-        );
-
-        return res.json({ profile: rows[0] });
+        return res.json({ profile: normalizeProfile(rows[0] || null) });
     } catch (err) {
         return next(err);
     }

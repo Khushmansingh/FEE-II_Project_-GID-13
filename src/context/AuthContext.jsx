@@ -118,11 +118,27 @@ export function AuthProvider({ children }) {
         return true;
     }, [resetToken]);
 
+    const switchDemoRole = useCallback(async (role) => {
+        const data = await apiRequest('/api/auth/demo-role', {
+            method: 'POST',
+            body: { role },
+        });
+        setToken(data.token);
+        setSession({ token: data.token });
+        setUser(data.user);
+        return data.user;
+    }, []);
+
+    const isAdmin = user?.role === 'admin';
+    const isDemoAdminUser = user?.email?.toLowerCase() === 'admin@campusvolt.com';
+
     const value = useMemo(() => ({
         session,
         user,
         profile,
         loading,
+        isAdmin,
+        isDemoAdminUser,
         isRecoveringPassword,
         setIsRecoveringPassword,
         resetToken,
@@ -132,7 +148,8 @@ export function AuthProvider({ children }) {
         resetPassword,
         updatePassword,
         refreshProfile,
-    }), [session, user, profile, loading, isRecoveringPassword, resetToken, updatePassword, refreshProfile]);
+        switchDemoRole,
+    }), [session, user, profile, loading, isAdmin, isDemoAdminUser, isRecoveringPassword, resetToken, updatePassword, refreshProfile, switchDemoRole]);
 
     return (
         <AuthContext.Provider value={value}>

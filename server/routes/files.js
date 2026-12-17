@@ -1,97 +1,67 @@
 import { Router } from 'express';
 import crypto from 'crypto';
-import fs from 'fs/promises';
 import path from 'path';
 import multer from 'multer';
-import { fileURLToPath } from 'url';
-import pool from '../db.js';
+import {
+    supaRest,
+    supaStorageUpload,
+    supaStorageDownload,
+    supaStorageDelete,
+    getModerationMap,
+    saveModerationMap,
+} from '../supabase.js';
 import { requireAuth } from '../middleware/auth.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-export const UPLOADS_DIR = path.resolve(__dirname, '..', 'uploads');
 const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+const VALID_STATUSES = new Set(['pending', 'published', 'under_investigation', 'hidden']);
+const VALID_LOCATIONS = new Set(['fee', 'opps', 'dbms', 'dis']);
 
 const router = Router();
 
-/**
- * Strip directory parts and replace unsafe filename characters.
- */
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_FILE_SIZE_BYTES },
+});
+
 function sanitizeFilename(originalName) {
     const base = path.basename(originalName || 'file');
     const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
     return cleaned || 'file';
 }
 
-/**
- * Resolve a stored filename inside UPLOADS_DIR and block path traversal.
- */
-function resolveSafeUploadPath(storagePath) {
-    if (!storagePath || typeof storagePath !== 'string') {
-        throw new Error('Invalid storage path.');
-    }
-    const baseName = path.basename(storagePath);
-    if (baseName !== storagePath || baseName.includes('..')) {
-        throw new Error('Path traversal blocked.');
-    }
-    const resolved = path.resolve(UPLOADS_DIR, baseName);
-    if (!resolved.startsWith(UPLOADS_DIR + path.sep)) {
-        throw new Error('Path traversal blocked.');
-    }
-    return resolved;
+function mergeFileWithMeta(row, modMap) {
+    const meta = modMap[row.id] || {};
+    return {
+        ...row,
+        user_id: meta.user_id || row.user_id || null,
+        uploader: row.uploader || meta.uploader || 'Campus Student',
+        status: meta.status || 'published',
+        moderation_note: meta.moderation_note || null,
+    };
 }
-
-async function removeDiskFile(filePath) {
-    if (!filePath) return;
-    try {
-        await fs.unlink(filePath);
-    } catch (err) {
-        if (err.code !== 'ENOENT') {
-            console.error('Failed to remove file from disk:', err.message);
-        }
-    }
-}
-
-const storage = multer.diskStorage({
-    destination: async (_req, _file, cb) => {
-        try {
-            await fs.mkdir(UPLOADS_DIR, { recursive: true });
-            cb(null, UPLOADS_DIR);
-        } catch (err) {
-            cb(err);
-        }
-    },
-    filename: (_req, file, cb) => {
-        const safeName = sanitizeFilename(file.originalname);
-        const uniqueName = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${safeName}`;
-        cb(null, uniqueName);
-    },
-});
-
-const upload = multer({
-    storage,
-    limits: { fileSize: MAX_FILE_SIZE_BYTES },
-});
-
-const FILE_SELECT_SQL = `
-    SELECT f.id, f.user_id, f.location_id, f.name, f.size_bytes, f.storage_path,
-           f.downloads, f.subject,
-           COALESCE(p.name, u.username, 'Anonymous') AS uploader,
-           f.file_type, f.created_at
-    FROM files f
-    JOIN users u ON u.id = f.user_id
-    LEFT JOIN profiles p ON p.user_id = f.user_id
-`;
 
 /**
  * GET /api/files
- * Lists all uploaded resources ordered newest first.
+ * Lists resources from Supabase. Admins see all; students see published + their own uploads.
  */
-router.get('/', requireAuth, async (_req, res, next) => {
+router.get('/', requireAuth, async (req, res, next) => {
     try {
-        const [rows] = await pool.execute(`${FILE_SELECT_SQL} ORDER BY f.created_at DESC`);
-        return res.json(rows);
+        const [rows, modMap] = await Promise.all([
+            supaRest('files?select=*&order=created_at.desc'),
+            getModerationMap(),
+        ]);
+
+        const merged = (rows || []).map(r => mergeFileWithMeta(r, modMap));
+        const statusFilter = (req.query?.status || '').trim();
+
+        if (req.user.role === 'admin') {
+            if (statusFilter && VALID_STATUSES.has(statusFilter)) {
+                return res.json(merged.filter(f => f.status === statusFilter));
+            }
+            return res.json(merged);
+        }
+
+        return res.json(merged.filter(f => f.status === 'published' || f.user_id === req.user.id));
     } catch (err) {
         return next(err);
     }
@@ -99,17 +69,28 @@ router.get('/', requireAuth, async (_req, res, next) => {
 
 /**
  * GET /api/files/:id
- * Fetches a single resource by ID.
+ * Fetches a single resource by ID from Supabase.
  */
 router.get('/:id', requireAuth, async (req, res, next) => {
     try {
-        const [rows] = await pool.execute(`${FILE_SELECT_SQL} WHERE f.id = ? LIMIT 1`, [
-            req.params.id,
+        const [rows, modMap] = await Promise.all([
+            supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}&select=*&limit=1`),
+            getModerationMap(),
         ]);
-        if (rows.length === 0) {
+
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Resource not found.' });
         }
-        return res.json(rows[0]);
+
+        const file = mergeFileWithMeta(rows[0], modMap);
+        if (req.user.role !== 'admin' && file.status !== 'published' && file.user_id !== req.user.id) {
+            const msg = file.status === 'under_investigation'
+                ? 'This resource is currently under investigation and is not visible.'
+                : 'This resource is not currently available.';
+            return res.status(403).json({ error: msg });
+        }
+
+        return res.json(file);
     } catch (err) {
         return next(err);
     }
@@ -117,8 +98,7 @@ router.get('/:id', requireAuth, async (req, res, next) => {
 
 /**
  * POST /api/files
- * Uploads a file (max 25 MB) to server/uploads/ and saves metadata in MySQL.
- * Rolls back the saved file on disk if the database insert fails.
+ * Uploads file to Supabase Storage (vault_files) and inserts metadata into Supabase files table.
  */
 router.post('/', requireAuth, upload.single('file'), async (req, res, next) => {
     if (!req.file) {
@@ -128,68 +108,77 @@ router.post('/', requireAuth, upload.single('file'), async (req, res, next) => {
     const locationId = (req.body?.location_id || '').trim();
     const subject = (req.body?.subject || '').trim() || null;
 
-    if (!locationId) {
-        await removeDiskFile(req.file.path);
-        return res.status(400).json({ error: 'Course location is required.' });
+    if (!locationId || !VALID_LOCATIONS.has(locationId)) {
+        return res.status(400).json({ error: 'Valid course location is required.' });
     }
 
+    const originalName = sanitizeFilename(req.file.originalname);
+    const ext = path.extname(originalName).replace('.', '').toUpperCase() || 'FILE';
+    const storagePath = `${locationId}/${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${originalName}`;
+    const initialStatus = req.user.role === 'admin' ? 'published' : 'pending';
+
     try {
-        const [locRows] = await pool.execute(
-            'SELECT id FROM locations WHERE id = ? LIMIT 1',
-            [locationId]
-        );
-        if (locRows.length === 0) {
-            await removeDiskFile(req.file.path);
-            return res.status(400).json({ error: 'Invalid course location.' });
+        await supaStorageUpload(storagePath, req.file.buffer, req.file.mimetype || 'application/octet-stream');
+
+        let inserted;
+        try {
+            const rows = await supaRest('files', {
+                method: 'POST',
+                headers: { Prefer: 'return=representation' },
+                body: JSON.stringify({
+                    name: originalName,
+                    size_bytes: req.file.size,
+                    location_id: locationId,
+                    storage_path: storagePath,
+                    downloads: 0,
+                    subject,
+                    uploader: req.user.username,
+                    file_type: ext,
+                }),
+            });
+            inserted = rows[0];
+        } catch (dbErr) {
+            await supaStorageDelete(storagePath).catch(() => {});
+            throw dbErr;
         }
 
-        const fileId = crypto.randomUUID();
-        const originalName = sanitizeFilename(req.file.originalname);
-        const ext = path.extname(originalName).replace('.', '').toUpperCase() || 'FILE';
-        const storagePath = path.basename(req.file.filename);
+        const modMap = await getModerationMap();
+        modMap[inserted.id] = {
+            user_id: req.user.id,
+            uploader: req.user.username,
+            status: initialStatus,
+            moderation_note: null,
+        };
+        await saveModerationMap(modMap);
 
-        await pool.execute(
-            `INSERT INTO files (id, user_id, location_id, name, size_bytes, storage_path, downloads, subject, file_type)
-             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`,
-            [
-                fileId,
-                req.user.id,
-                locationId,
-                originalName,
-                req.file.size,
-                storagePath,
-                subject,
-                ext,
-            ]
-        );
-
-        const [rows] = await pool.execute(`${FILE_SELECT_SQL} WHERE f.id = ? LIMIT 1`, [fileId]);
-        return res.status(201).json(rows[0]);
+        return res.status(201).json(mergeFileWithMeta(inserted, modMap));
     } catch (err) {
-        await removeDiskFile(req.file.path);
         return next(err);
     }
 });
 
 /**
  * PATCH /api/files/:id
- * Updates metadata (name, subject, location_id). Owner-only (checked via user_id).
+ * Updates metadata and (for admins) visibility status/moderation_note.
  */
 router.patch('/:id', requireAuth, async (req, res, next) => {
     try {
-        const [existing] = await pool.execute(
-            'SELECT id, user_id, name, subject, location_id FROM files WHERE id = ? LIMIT 1',
-            [req.params.id]
-        );
+        const [rows, modMap] = await Promise.all([
+            supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}&select=*&limit=1`),
+            getModerationMap(),
+        ]);
 
-        if (existing.length === 0) {
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Resource not found.' });
         }
-        if (existing[0].user_id !== req.user.id) {
+
+        const current = mergeFileWithMeta(rows[0], modMap);
+        const isAdmin = req.user.role === 'admin';
+        const isOwner = current.user_id === req.user.id;
+        if (!isOwner && !isAdmin) {
             return res.status(403).json({ error: 'You do not have permission to edit this resource.' });
         }
 
-        const current = existing[0];
         const nextName = req.body?.name !== undefined ? String(req.body.name).trim() : current.name;
         const nextSubject = req.body?.subject !== undefined ? String(req.body.subject).trim() : current.subject;
         const nextLocation = req.body?.location_id !== undefined ? String(req.body.location_id).trim() : current.location_id;
@@ -197,24 +186,50 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
         if (!nextName) {
             return res.status(400).json({ error: 'Title cannot be empty.' });
         }
-
-        const [locRows] = await pool.execute(
-            'SELECT id FROM locations WHERE id = ? LIMIT 1',
-            [nextLocation]
-        );
-        if (locRows.length === 0) {
+        if (!VALID_LOCATIONS.has(nextLocation)) {
             return res.status(400).json({ error: 'Invalid course location.' });
         }
 
-        await pool.execute(
-            'UPDATE files SET name = ?, subject = ?, location_id = ? WHERE id = ? AND user_id = ?',
-            [nextName, nextSubject || null, nextLocation, req.params.id, req.user.id]
-        );
+        let nextStatus = current.status;
+        let nextNote = current.moderation_note;
 
-        const [rows] = await pool.execute(`${FILE_SELECT_SQL} WHERE f.id = ? LIMIT 1`, [
-            req.params.id,
-        ]);
-        return res.json(rows[0]);
+        if (req.body?.status !== undefined) {
+            if (!isAdmin) {
+                return res.status(403).json({ error: 'Only admins can change resource visibility.' });
+            }
+            const candidateStatus = String(req.body.status).trim();
+            if (!VALID_STATUSES.has(candidateStatus)) {
+                return res.status(400).json({ error: 'Invalid visibility status.' });
+            }
+            nextStatus = candidateStatus;
+        }
+
+        if (req.body?.moderation_note !== undefined) {
+            if (!isAdmin) {
+                return res.status(403).json({ error: 'Only admins can set moderation notes.' });
+            }
+            nextNote = req.body.moderation_note ? String(req.body.moderation_note).trim() : null;
+        }
+
+        const updatedRows = await supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}`, {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify({
+                name: nextName,
+                subject: nextSubject || null,
+                location_id: nextLocation,
+            }),
+        });
+
+        modMap[req.params.id] = {
+            ...(modMap[req.params.id] || {}),
+            user_id: current.user_id,
+            status: nextStatus,
+            moderation_note: nextNote,
+        };
+        await saveModerationMap(modMap);
+
+        return res.json(mergeFileWithMeta(updatedRows[0], modMap));
     } catch (err) {
         return next(err);
     }
@@ -222,32 +237,35 @@ router.patch('/:id', requireAuth, async (req, res, next) => {
 
 /**
  * DELETE /api/files/:id
- * Deletes both the database row and the file on disk. Owner-only (checked via user_id).
+ * Deletes both the Supabase DB row and the object from Supabase Storage.
  */
 router.delete('/:id', requireAuth, async (req, res, next) => {
     try {
-        const [existing] = await pool.execute(
-            'SELECT id, user_id, storage_path FROM files WHERE id = ? LIMIT 1',
-            [req.params.id]
-        );
+        const [rows, modMap] = await Promise.all([
+            supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}&select=*&limit=1`),
+            getModerationMap(),
+        ]);
 
-        if (existing.length === 0) {
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Resource not found.' });
         }
-        if (existing[0].user_id !== req.user.id) {
+
+        const current = mergeFileWithMeta(rows[0], modMap);
+        if (current.user_id !== req.user.id && req.user.role !== 'admin') {
             return res.status(403).json({ error: 'You do not have permission to delete this resource.' });
         }
 
-        await pool.execute('DELETE FROM files WHERE id = ? AND user_id = ?', [
-            req.params.id,
-            req.user.id,
-        ]);
+        await supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}`, {
+            method: 'DELETE',
+        });
 
-        try {
-            const safePath = resolveSafeUploadPath(existing[0].storage_path);
-            await removeDiskFile(safePath);
-        } catch (pathErr) {
-            console.warn('Skipped deleting invalid storage_path:', pathErr.message);
+        if (current.storage_path) {
+            await supaStorageDelete(current.storage_path).catch(() => {});
+        }
+
+        if (modMap[req.params.id]) {
+            delete modMap[req.params.id];
+            await saveModerationMap(modMap).catch(() => {});
         }
 
         return res.json({ success: true });
@@ -258,38 +276,41 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
 
 /**
  * GET /api/files/:id/download
- * Atomically increments download counter and streams the file to the browser.
+ * Increments download count in Supabase and streams the file from Supabase Storage.
  */
 router.get('/:id/download', requireAuth, async (req, res, next) => {
     try {
-        const [rows] = await pool.execute(
-            'SELECT id, name, storage_path, downloads FROM files WHERE id = ? LIMIT 1',
-            [req.params.id]
-        );
+        const [rows, modMap] = await Promise.all([
+            supaRest(`files?id=eq.${encodeURIComponent(req.params.id)}&select=*&limit=1`),
+            getModerationMap(),
+        ]);
 
-        if (rows.length === 0) {
+        if (!rows || rows.length === 0) {
             return res.status(404).json({ error: 'Resource not found.' });
         }
 
-        const file = rows[0];
-        let safePath;
-        try {
-            safePath = resolveSafeUploadPath(file.storage_path);
-        } catch {
-            return res.status(400).json({ error: 'Invalid file path.' });
+        const file = mergeFileWithMeta(rows[0], modMap);
+        if (req.user.role !== 'admin' && file.status !== 'published' && file.user_id !== req.user.id) {
+            return res.status(403).json({ error: 'This resource is not available for download.' });
         }
 
-        try {
-            await fs.access(safePath);
-        } catch {
-            return res.status(404).json({ error: 'Uploaded file is missing from server storage.' });
-        }
+        const storageRes = await supaStorageDownload(file.storage_path);
+        const arrayBuf = await storageRes.arrayBuffer();
+        const buffer = Buffer.from(arrayBuf);
 
-        await pool.execute('UPDATE files SET downloads = downloads + 1 WHERE id = ?', [file.id]);
+        await supaRest(`files?id=eq.${encodeURIComponent(file.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ downloads: (Number(file.downloads) || 0) + 1 }),
+        }).catch(() => {});
 
         const downloadName = sanitizeFilename(file.name);
-        return res.download(safePath, downloadName);
+        res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+        res.setHeader('Content-Type', storageRes.headers.get('content-type') || 'application/octet-stream');
+        return res.send(buffer);
     } catch (err) {
+        if (err.status === 404 || err.status === 400) {
+            return res.status(404).json({ error: 'Uploaded file is missing from Supabase storage.' });
+        }
         return next(err);
     }
 });
