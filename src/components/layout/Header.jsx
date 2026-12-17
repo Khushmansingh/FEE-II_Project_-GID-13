@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -5,10 +6,27 @@ import { useToast } from '../../context/ToastContext';
 import Dropdown from '../common/Dropdown';
 
 export function Header({ onMenuClick }) {
-    const { user, profile, signOut } = useAuth();
+    const { user, profile, isAdmin, isDemoAdminUser, switchDemoRole, signOut } = useAuth();
     const { theme, toggleTheme } = useTheme();
     const toast = useToast();
     const navigate = useNavigate();
+    const [isSwitchingRole, setIsSwitchingRole] = useState(false);
+
+    const handleRoleSwitch = async (nextRole) => {
+        if (nextRole === user?.role || isSwitchingRole) return;
+        setIsSwitchingRole(true);
+        try {
+            await switchDemoRole(nextRole);
+            toast.success(`Switched demo role to ${nextRole === 'admin' ? 'Admin' : 'Student'}`);
+            if (nextRole === 'student' && window.location.pathname === '/admin') {
+                navigate('/dashboard');
+            }
+        } catch (err) {
+            toast.error('Failed to switch role: ' + err.message);
+        } finally {
+            setIsSwitchingRole(false);
+        }
+    };
 
     const handleLogout = async () => {
         try {
@@ -32,6 +50,12 @@ export function Header({ onMenuClick }) {
             icon: 'dashboard',
             onClick: () => navigate('/dashboard')
         },
+        ...(isAdmin ? [{
+            id: 'admin',
+            label: 'Admin Panel',
+            icon: 'admin_panel_settings',
+            onClick: () => navigate('/admin')
+        }] : []),
         { divider: true },
         {
             id: 'theme',
@@ -49,7 +73,24 @@ export function Header({ onMenuClick }) {
         }
     ];
 
-    const displayName = profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0] || 'Student';
+    const demoRoleItems = [
+        {
+            id: 'role-admin',
+            label: `Admin ${isAdmin ? '(Active)' : ''}`,
+            icon: 'admin_panel_settings',
+            disabled: isSwitchingRole,
+            onClick: () => handleRoleSwitch('admin')
+        },
+        {
+            id: 'role-student',
+            label: `Student ${!isAdmin ? '(Active)' : ''}`,
+            icon: 'school',
+            disabled: isSwitchingRole,
+            onClick: () => handleRoleSwitch('student')
+        }
+    ];
+
+    const displayName = profile?.name || user?.username || user?.email?.split('@')[0] || 'Student';
 
     return (
         <header className="fixed top-0 left-0 lg:left-72 right-0 h-20 bg-surface-container-lowest/90 backdrop-blur-xl z-30 border-b border-surface-variant transition-all">
@@ -93,6 +134,34 @@ export function Header({ onMenuClick }) {
                         </span>
                     </button>
 
+                    {/* Demo Role Switcher (only for admin@campusvolt.com) */}
+                    {isDemoAdminUser && (
+                        <Dropdown
+                            align="right"
+                            trigger={
+                                <div
+                                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition-all ${
+                                        isAdmin
+                                            ? 'bg-tertiary-fixed/50 border-tertiary/30 text-tertiary'
+                                            : 'bg-secondary-fixed/50 border-secondary/30 text-secondary'
+                                    }`}
+                                    title="Demo Role Switcher for admin@campusvolt.com"
+                                >
+                                    <span className="material-symbols-outlined text-base">
+                                        {isAdmin ? 'admin_panel_settings' : 'school'}
+                                    </span>
+                                    <span className="hidden sm:inline">
+                                        Role: {isAdmin ? 'Admin' : 'Student'}
+                                    </span>
+                                    <span className="material-symbols-outlined text-base">
+                                        keyboard_arrow_down
+                                    </span>
+                                </div>
+                            }
+                            items={demoRoleItems}
+                        />
+                    )}
+
                     {/* User profile dropdown trigger */}
                     <Dropdown
                         align="right"
@@ -106,7 +175,7 @@ export function Header({ onMenuClick }) {
                                         {displayName}
                                     </span>
                                     <span className="font-label-sm text-[10px] text-on-surface-variant">
-                                        Verified Student
+                                        {isAdmin ? 'Administrator' : 'Verified Student'}
                                     </span>
                                 </div>
                                 <span className="material-symbols-outlined text-outline text-lg">

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { filesService, LOCATIONS } from './api/filesService';
+import { filesService, LOCATIONS, FILE_STATUSES } from './api/filesService';
 import { useAuth } from './context/AuthContext';
 import { useToast } from './context/ToastContext';
 import { useDebounce } from './hooks/useDebounce';
@@ -20,13 +20,14 @@ const SORT_OPTIONS = [
 ];
 
 export function Browse() {
-    const { user, profile } = useAuth();
+    const { user, isAdmin } = useAuth();
     const toast = useToast();
 
     const [notes, setNotes] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [query, setQuery] = useState('');
     const [locationFilter, setLocationFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
     const [sortBy, setSortBy] = useState('recent');
     const [viewMode, setViewMode] = useState('grid');
     const [downloadingId, setDownloadingId] = useState(null);
@@ -65,7 +66,7 @@ export function Browse() {
         return () => {
             ignore = true;
         };
-    }, [toast]);
+    }, [toast, user?.role]);
 
     const handleDownload = async (note) => {
         setDownloadingId(note.id);
@@ -97,6 +98,17 @@ export function Browse() {
         }
     };
 
+    const handleStatusChange = async (note, nextStatus) => {
+        try {
+            const updated = await filesService.updateFile(note.id, { status: nextStatus });
+            setNotes(prev => prev.map(n => n.id === updated.id ? updated : n));
+            const statusMeta = FILE_STATUSES.find(s => s.id === nextStatus);
+            toast.success(`Updated "${note.title}" to ${statusMeta?.label || nextStatus}`);
+        } catch (err) {
+            toast.error('Status update failed: ' + err.message);
+        }
+    };
+
     // Filter & Sort notes
     const filteredNotes = useMemo(() => {
         const q = debouncedQuery.toLowerCase().trim();
@@ -106,7 +118,8 @@ export function Browse() {
                 (note.subject && note.subject.toLowerCase().includes(q)) ||
                 note.uploader.toLowerCase().includes(q);
             const matchesLocation = locationFilter === 'all' || note.location === locationFilter;
-            return matchesQuery && matchesLocation;
+            const matchesStatus = !isAdmin || statusFilter === 'all' || note.status === statusFilter;
+            return matchesQuery && matchesLocation && matchesStatus;
         });
 
         if (sortBy === 'recent') {
@@ -120,9 +133,7 @@ export function Browse() {
         }
 
         return list;
-    }, [notes, debouncedQuery, locationFilter, sortBy]);
-
-    const currentUserName = profile?.name || user?.user_metadata?.username || user?.email;
+    }, [notes, debouncedQuery, locationFilter, statusFilter, isAdmin, sortBy]);
 
     const viewTabs = [
         { id: 'grid', label: 'Grid', icon: 'grid_view' },
@@ -206,7 +217,22 @@ export function Browse() {
                     </span>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                    {isAdmin && (
+                        <div className="flex items-center bg-surface-container-lowest rounded-xl px-3 py-1.5 shadow-xs border border-surface-container text-on-surface-variant">
+                            <span className="text-xs text-outline font-medium mr-1.5">Visibility:</span>
+                            <select
+                                className="bg-transparent text-xs font-semibold text-on-surface focus:outline-none cursor-pointer"
+                                value={statusFilter}
+                                onChange={(e) => setStatusFilter(e.target.value)}
+                            >
+                                <option value="all">All Statuses</option>
+                                {FILE_STATUSES.map(st => (
+                                    <option key={st.id} value={st.id}>{st.label}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
                     <Tabs tabs={viewTabs} activeTab={viewMode} onTabChange={setViewMode} />
 
                     <div className="flex items-center bg-surface-container-lowest rounded-xl px-3 py-1.5 shadow-xs border border-surface-container text-on-surface-variant">
@@ -246,8 +272,10 @@ export function Browse() {
             ) : viewMode === 'grid' ? (
                 <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full">
                     {filteredNotes.map(note => {
-                        const isOwner = note.uploader === currentUserName || note.uploader === user?.email;
+                        const isOwner = Boolean(user?.id && note.user_id === user.id);
+                        const canManage = isOwner || isAdmin;
                         const loc = LOCATIONS.find(l => l.id === note.location);
+                        const statusMeta = FILE_STATUSES.find(s => s.id === note.status);
 
                         return (
                             <article 
@@ -255,20 +283,48 @@ export function Browse() {
                                 className="group bg-surface-container-lowest rounded-2xl p-5 shadow-xs hover:shadow-lg border border-surface-container hover:border-primary/30 transition-all duration-300 flex flex-col justify-between hover:-translate-y-0.5"
                             >
                                 <div className="flex flex-col gap-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="px-2.5 py-1 rounded-full bg-primary-fixed/40 text-primary font-label-sm text-xs font-bold">
-                                            {loc?.name || note.location}
-                                        </span>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="px-2.5 py-1 rounded-full bg-primary-fixed/40 text-primary font-label-sm text-xs font-bold">
+                                                {loc?.name || note.location}
+                                            </span>
+                                            {note.status !== 'published' && statusMeta && (
+                                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 ${statusMeta.badgeClass}`}>
+                                                    <span className="material-symbols-outlined text-xs">{statusMeta.icon}</span>
+                                                    {statusMeta.label}
+                                                </span>
+                                            )}
+                                        </div>
                                         <div className="flex items-center gap-1">
-                                            {isOwner && (
+                                            {isAdmin && note.status !== 'published' && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => setEditingNote(note)}
-                                                    className="p-1 rounded-lg text-outline hover:text-primary hover:bg-surface-container transition-colors"
-                                                    title="Edit Resource"
+                                                    onClick={() => handleStatusChange(note, 'published')}
+                                                    className="p-1 rounded-lg text-tertiary hover:bg-tertiary-fixed/40 transition-colors cursor-pointer"
+                                                    title="Initialize / Publish Resource"
                                                 >
-                                                    <span className="material-symbols-outlined text-base">edit</span>
+                                                    <span className="material-symbols-outlined text-base">check_circle</span>
                                                 </button>
+                                            )}
+                                            {canManage && (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditingNote(note)}
+                                                        className="p-1 rounded-lg text-outline hover:text-primary hover:bg-surface-container transition-colors cursor-pointer"
+                                                        title="Edit Resource"
+                                                    >
+                                                        <span className="material-symbols-outlined text-base">edit</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setDeletingNote(note)}
+                                                        className="p-1 rounded-lg text-outline hover:text-error hover:bg-error-container/40 transition-colors cursor-pointer"
+                                                        title="Delete Resource"
+                                                    >
+                                                        <span className="material-symbols-outlined text-base">delete</span>
+                                                    </button>
+                                                </>
                                             )}
                                             <span className="text-xs font-semibold text-outline px-1.5 py-0.5 bg-surface-container rounded-md">
                                                 {note.type}
@@ -336,7 +392,8 @@ export function Browse() {
                             </thead>
                             <tbody className="divide-y divide-surface-container text-sm">
                                 {filteredNotes.map(note => {
-                                    const isOwner = note.uploader === currentUserName || note.uploader === user?.email;
+                                    const isOwner = Boolean(user?.id && note.user_id === user.id);
+                                    const canManage = isOwner || isAdmin;
                                     const loc = LOCATIONS.find(l => l.id === note.location);
 
                                     return (
@@ -384,7 +441,7 @@ export function Browse() {
                                                     >
                                                         Download
                                                     </Button>
-                                                    {isOwner && (
+                                                    {canManage && (
                                                         <Button 
                                                             size="sm" 
                                                             variant="danger" 
@@ -412,12 +469,7 @@ export function Browse() {
                     onClose={() => setEditingNote(null)}
                     note={editingNote}
                     onSuccess={(updated) => {
-                        setNotes(prev => prev.map(n => n.id === updated.id ? {
-                            ...n,
-                            title: updated.name,
-                            subject: updated.subject,
-                            location: updated.location_id
-                        } : n));
+                        setNotes(prev => prev.map(n => n.id === updated.id ? updated : n));
                     }}
                 />
             )}

@@ -75,7 +75,7 @@ export function Home() {
 
         setIsUploading(true);
         try {
-            const uploaderName = profile?.name || user?.user_metadata?.username || user?.email || 'Anonymous';
+            const uploaderName = profile?.name || user?.username || user?.email || 'Anonymous';
 
             const uploadedFile = await filesService.uploadFile({
                 file,

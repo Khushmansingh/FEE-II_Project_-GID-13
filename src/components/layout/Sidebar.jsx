@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
 export function Sidebar({ isOpen, onClose }) {
-    const { user, profile, signOut } = useAuth();
+    const { user, profile, isAdmin, signOut } = useAuth();
     const toast = useToast();
 
     const handleLogout = async () => {
@@ -20,6 +20,7 @@ export function Sidebar({ isOpen, onClose }) {
         { path: '/browse', label: 'Browse Notes', icon: 'search' },
         { path: '/upload', label: 'Upload Resource', icon: 'upload_file' },
         { path: '/profile', label: 'My Profile', icon: 'account_circle' },
+        ...(isAdmin ? [{ path: '/admin', label: 'Admin Panel', icon: 'admin_panel_settings' }] : []),
     ];
 
     const getLinkClasses = ({ isActive }) => {
@@ -104,12 +105,19 @@ export function Sidebar({ isOpen, onClose }) {
                 <div className="p-4 m-4 bg-surface-container-low rounded-2xl flex flex-col gap-3 border border-surface-container">
                     <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-primary-fixed flex items-center justify-center text-primary font-bold text-sm">
-                            {(profile?.name || user?.user_metadata?.username || user?.email || 'U')[0].toUpperCase()}
+                            {(profile?.name || user?.username || user?.email || 'U')[0].toUpperCase()}
                         </div>
                         <div className="flex flex-col min-w-0">
-                            <span className="font-label-md text-xs font-semibold text-on-surface truncate">
-                                {profile?.name || user?.user_metadata?.username || user?.email?.split('@')[0]}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="font-label-md text-xs font-semibold text-on-surface truncate">
+                                    {profile?.name || user?.username || user?.email?.split('@')[0]}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                    isAdmin ? 'bg-tertiary-fixed/60 text-tertiary' : 'bg-primary-fixed/60 text-primary'
+                                }`}>
+                                    {isAdmin ? 'Admin' : 'Student'}
+                                </span>
+                            </div>
                             <span className="font-label-sm text-[11px] text-outline truncate">
                                 {user?.email}
                             </span>

@@ -1,135 +1,155 @@
 import { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { supabase } from '../supabaseClient';
+import { apiRequest, getToken, setToken } from '../api/apiClient';
 import { profileService } from '../api/profileService';
 
 const AuthContext = createContext(null);
 
+function getInitialResetToken() {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('reset_token') || null;
+}
+
 export function AuthProvider({ children }) {
+    const [resetToken, setResetToken] = useState(getInitialResetToken);
     const [session, setSession] = useState(null);
     const [user, setUser] = useState(null);
     const [profile, setProfile] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [isRecoveringPassword, setIsRecoveringPassword] = useState(() => {
-        return typeof window !== 'undefined' && window.location.hash.includes('type=recovery');
-    });
+    const [isRecoveringPassword, setIsRecoveringPassword] = useState(() => Boolean(getInitialResetToken()));
 
-    // Helper to refresh profile
-    const refreshProfile = useCallback(async (currentUser) => {
-        const u = currentUser || user;
-        if (u?.email) {
-            try {
-                const p = await profileService.getProfile(u.email);
-                setProfile(p);
-            } catch (err) {
-                console.warn('Could not load profile in AuthContext:', err);
-            }
+    const refreshProfile = useCallback(async () => {
+        if (!getToken()) return;
+        try {
+            const p = await profileService.getProfile();
+            setProfile(p);
+        } catch (err) {
+            console.warn('Could not load profile in AuthContext:', err);
         }
-    }, [user]);
+    }, []);
 
     useEffect(() => {
         let mounted = true;
 
         async function initAuth() {
+            const token = getToken();
+            if (!token) {
+                if (mounted) setLoading(false);
+                return;
+            }
+
             try {
-                const { data: { session } } = await supabase.auth.getSession();
+                const data = await apiRequest('/api/auth/me');
                 if (mounted) {
-                    setSession(session);
-                    setUser(session?.user || null);
-                    if (session?.user?.email) {
-                        const p = await profileService.getProfile(session.user.email);
-                        if (mounted) setProfile(p);
-                    }
+                    setSession({ token });
+                    setUser(data.user || null);
+                    setProfile(data.profile || null);
                 }
-            } catch (err) {
-                console.error('Error fetching initial session:', err);
+            } catch {
+                setToken(null);
+                if (mounted) {
+                    setSession(null);
+                    setUser(null);
+                    setProfile(null);
+                }
             } finally {
-                if (mounted) {
-                    setLoading(false);
-                }
+                if (mounted) setLoading(false);
             }
         }
 
         initAuth();
-
-        const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
-            if (event === 'PASSWORD_RECOVERY') {
-                setIsRecoveringPassword(true);
-            }
-            if (mounted) {
-                setSession(newSession);
-                setUser(newSession?.user || null);
-                if (newSession?.user?.email) {
-                    const p = await profileService.getProfile(newSession.user.email);
-                    if (mounted) setProfile(p);
-                } else {
-                    setProfile(null);
-                }
-                setLoading(false);
-            }
-        });
-
         return () => {
             mounted = false;
-            subscription?.unsubscribe();
         };
     }, []);
 
     const signIn = async (email, password) => {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-        if (error) throw error;
+        const data = await apiRequest('/api/auth/signin', {
+            method: 'POST',
+            body: { email, password },
+        });
+        setToken(data.token);
+        setSession({ token: data.token });
+        setUser(data.user);
+        setProfile(data.profile || null);
         return data;
     };
 
     const signUp = async (email, password, username) => {
-        const { data, error } = await supabase.auth.signUp({
-            email,
-            password,
-            options: {
-                data: {
-                    username: username
-                }
-            }
+        const data = await apiRequest('/api/auth/signup', {
+            method: 'POST',
+            body: { email, password, username },
         });
-        if (error) throw error;
+        setToken(data.token);
+        setSession({ token: data.token });
+        setUser(data.user);
+        setProfile(data.profile || null);
         return data;
     };
 
     const signOut = async () => {
-        const { error } = await supabase.auth.signOut();
-        if (error) throw error;
+        setToken(null);
         setSession(null);
         setUser(null);
         setProfile(null);
     };
 
     const resetPassword = async (email) => {
-        const { error } = await supabase.auth.resetPasswordForEmail(email, {
-            redirectTo: window.location.origin,
+        await apiRequest('/api/auth/forgot-password', {
+            method: 'POST',
+            body: { email },
         });
-        if (error) throw error;
         return true;
     };
 
-    const updatePassword = async (newPassword) => {
-        const { error } = await supabase.auth.updateUser({ password: newPassword });
-        if (error) throw error;
+    const updatePassword = useCallback(async (newPassword) => {
+        if (resetToken) {
+            await apiRequest('/api/auth/reset-password', {
+                method: 'POST',
+                body: { token: resetToken, password: newPassword },
+            });
+            setResetToken(null);
+        } else {
+            await apiRequest('/api/auth/update-password', {
+                method: 'POST',
+                body: { password: newPassword },
+            });
+        }
         return true;
-    };
+    }, [resetToken]);
+
+    const switchDemoRole = useCallback(async (role) => {
+        const data = await apiRequest('/api/auth/demo-role', {
+            method: 'POST',
+            body: { role },
+        });
+        setToken(data.token);
+        setSession({ token: data.token });
+        setUser(data.user);
+        return data.user;
+    }, []);
+
+    const isAdmin = user?.role === 'admin';
+    const isDemoAdminUser = user?.email?.toLowerCase() === 'admin@campusvolt.com';
 
     const value = useMemo(() => ({
         session,
         user,
         profile,
         loading,
+        isAdmin,
+        isDemoAdminUser,
         isRecoveringPassword,
         setIsRecoveringPassword,
+        resetToken,
         signIn,
         signUp,
         signOut,
         resetPassword,
         updatePassword,
-        refreshProfile
-    }), [session, user, profile, loading, isRecoveringPassword, refreshProfile]);
+        refreshProfile,
+        switchDemoRole,
+    }), [session, user, profile, loading, isAdmin, isDemoAdminUser, isRecoveringPassword, resetToken, updatePassword, refreshProfile, switchDemoRole]);
 
     return (
         <AuthContext.Provider value={value}>

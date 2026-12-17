@@ -8,6 +8,7 @@ import Dashboard from './components/Dashboard';
 import Browse from './Browse';
 import ResourceDetail from './components/ResourceDetail';
 import Profile from './components/Profile';
+import AdminPanel from './components/AdminPanel';
 import NotFound from './components/NotFound';
 import Auth from './Auth';
 import UpdatePassword from './UpdatePassword';
@@ -53,6 +54,8 @@ function AppContent() {
                     <Route path="notes/:id" element={<ResourceDetail />} />
                     {/* Student academic profile */}
                     <Route path="profile" element={<Profile />} />
+                    {/* Admin moderation panel */}
+                    <Route path="admin" element={<AdminPanel />} />
                     {/* 404 Catch-All Page */}
                     <Route path="*" element={<NotFound />} />
                 </Route>
